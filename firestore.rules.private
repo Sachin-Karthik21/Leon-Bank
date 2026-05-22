@@ -1,0 +1,79 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // All reads/writes require authentication
+    function isAuth() {
+      return request.auth != null;
+    }
+
+    // Staff document check
+    function isStaff() {
+      return isAuth() && exists(/databases/$(database)/documents/staff/$(request.auth.uid));
+    }
+
+    function getStaff() {
+      return get(/databases/$(database)/documents/staff/$(request.auth.uid)).data;
+    }
+
+    function isAdmin() {
+      return isStaff() && getStaff().role == 'admin';
+    }
+
+    function isManagerOrAbove() {
+      return isStaff() && getStaff().role in ['admin', 'manager'];
+    }
+
+    match /staff/{uid} {
+      allow read: if isAuth();
+      allow create: if isAdmin();
+      allow update: if isAdmin();
+      allow delete: if false;
+    }
+
+    match /customers/{id} {
+      allow read: if isStaff();
+      allow create: if isStaff();
+      allow update: if isManagerOrAbove();
+      allow delete: if false;
+    }
+
+    match /accounts/{id} {
+      allow read: if isStaff();
+      allow create: if isStaff();
+      // Balance updates happen via runTransaction — allow updates only for staff
+      allow update: if isStaff();
+      allow delete: if false;
+    }
+
+    match /transactions/{id} {
+      // Transactions are immutable — no updates or deletes
+      allow read: if isStaff();
+      allow create: if isStaff();
+      allow update: if false;
+      allow delete: if false;
+    }
+
+    match /notifications/{id} {
+      allow read: if isStaff();
+      allow create: if isStaff();
+      allow update: if isStaff();  // mark as read
+      allow delete: if false;
+    }
+
+    match /audit_logs/{id} {
+      // Audit logs are append-only
+      allow read: if isManagerOrAbove();
+      allow create: if isStaff();
+      allow update: if false;
+      allow delete: if false;
+    }
+
+    match /kyc/{id} {
+      allow read: if isManagerOrAbove();
+      allow create: if isStaff();
+      allow update: if isManagerOrAbove();
+      allow delete: if false;
+    }
+  }
+}

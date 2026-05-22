@@ -1,0 +1,63 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function isAuth() {
+      return request.auth != null;
+    }
+
+    // Look up hub_users to get bankId of authenticated user
+    function getHubUser() {
+      return get(/databases/$(database)/documents/hub_users/$(request.auth.uid)).data;
+    }
+
+    function myBankId() {
+      return getHubUser().bankId;
+    }
+
+    // Reject PII fields
+    function noPII() {
+      return !('customerName' in request.resource.data)
+          && !('pan' in request.resource.data)
+          && !('aadhaar' in request.resource.data)
+          && !('password' in request.resource.data)
+          && !('balance' in request.resource.data);
+    }
+
+    match /banks/{bankId} {
+      allow read: if isAuth();
+      allow write: if isAuth() && myBankId() == bankId && noPII();
+    }
+
+    match /hub_users/{uid} {
+      allow read: if isAuth() && request.auth.uid == uid;
+      allow write: if false; // managed via Firebase console / admin SDK
+    }
+
+    match /public_accounts/{id} {
+      allow read: if isAuth();
+      allow write: if isAuth() && request.resource.data.bankId == myBankId() && noPII();
+      allow delete: if false;
+    }
+
+    match /interbank_transfers/{transferId} {
+      allow read: if isAuth() &&
+        (resource.data.fromBankId == myBankId() || resource.data.toBankId == myBankId());
+
+      // Only the sending bank can create a transfer
+      allow create: if isAuth()
+        && request.resource.data.fromBankId == myBankId()
+        && noPII()
+        && !('customerName' in request.resource.data);
+
+      // Only the receiving bank can update status
+      allow update: if isAuth()
+        && resource.data.toBankId == myBankId()
+        && !('amount' in request.resource.data.diff(resource.data).affectedKeys())
+        && !('fromBankId' in request.resource.data.diff(resource.data).affectedKeys())
+        && !('toBankId' in request.resource.data.diff(resource.data).affectedKeys());
+
+      allow delete: if false;
+    }
+  }
+}
